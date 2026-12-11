@@ -116,7 +116,7 @@ data class EbookImportState(val working: Boolean = false, val error: String? = n
  * opened from the Listening room, where Back returns.
  */
 data class ReaderRequest(val book: Audiobook, val edition: EbookEdition, val place: PlaceSummary? = null, val together: Boolean = false, val fromListening: Boolean = false,
-                         val opened: Long = System.nanoTime())
+                         val opened: Long = System.nanoTime(), val target: ContentCursor? = null)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class NarrioViewModel @JvmOverloads constructor(
@@ -197,6 +197,36 @@ class NarrioViewModel @JvmOverloads constructor(
     val detailFormats: StateFlow<BookFormats?> = combine(readingLibrary, selection.map { it.book }.distinctUntilChanged { a, b -> a?.id == b?.id && a?.sources == b?.sources }, ::Pair)
         .flatMapLatest { (library, book) -> if (book == null) flowOf(null) else library.observeBook(book) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    val shelfView = MutableStateFlow(ShelfView.ALL)
+    internal val notebookSearch = MutableStateFlow<NotebookSearch?>(null)
+    fun showShelf(view: ShelfView, query: String = "") {
+        shelfView.value = view
+        shelfQuery.value = query
+        shelfFilter.value = ShelfFilter.ALL
+        navigate(1)
+    }
+
+    internal fun phoneRecording(book: Audiobook, source: AudioSource): Audiobook {
+        val recording = graph.listeningRecordings.recordingOf(book.id, source.id)
+            ?: book.takeIf { it.provider == LocalAudio.PROVIDER && it.recordingId == source.id }
+            ?: book.catalogIdentity().copy(provider = LocalAudio.PROVIDER, recordingId = source.id, releaseTitle = source.parts.first().name)
+        return recording.copy(title = book.title, author = book.author, coverUrl = book.coverUrl, description = book.description, sources = listOf(source))
+    }
+
+    internal fun editMark(item: NotebookItem, previous: String, words: String) = viewModelScope.launch {
+        try {
+            val changed = item.bookmark?.let { graph.library.renameBookmark(it.id, it.bookId, previous, words.trim()) }
+                ?: item.highlight!!.let { graph.library.editNote(it.id, it.bookId, previous, words.trim(), System.currentTimeMillis()) }
+            messages.emit(when {
+                changed == 0 -> "This entry changed. Open it again to edit."
+                item.bookmark != null -> "Bookmark renamed"
+                words.isBlank() -> "Note removed"
+                else -> "Note saved"
+            })
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { messages.emit("Couldn't save this edit. Try again.") }
+    }
+
     val shelfFilter = MutableStateFlow(ShelfFilter.ALL)
     val ebookSearch = MutableStateFlow(EbookSearchState())
     val ebookProviderSettings: SourceProviderSettings = graph.ebookProviderSettings
@@ -313,9 +343,10 @@ class NarrioViewModel @JvmOverloads constructor(
 
     /** The book open in the full reader, if any. */
     fun read(bookId: String) = viewModelScope.launch { graph.library.find(bookId)?.book()?.let { read(it) } }
-    /** True when the book has an attached EPUB or text edition the reader can open (timing tracks aren't readable). */
-    fun canRead(bookId: String): Flow<Boolean> = graph.library.observeBookText(bookId)
-        .map { entry -> entry != null && graph.editionFiles.original(bookId, entry.documentId) != null }
+    /** Only the active ebook can open directly from the player. Timing tracks have no readable pages. */
+    fun readableEditionId(bookId: String): Flow<String?> = graph.library.observeBookText(bookId).map { entry ->
+        entry?.documentId?.takeIf { graph.editionFiles.original(bookId, it)?.extension in setOf("epub", "txt") }
+    }
 
     /** Opens the playing book's reader reading along with the narration; Back returns to the Listening room. */
     fun readAlong() { playback.value.book?.let { read(it, together = true, fromListening = true) } }
@@ -660,7 +691,7 @@ class NarrioViewModel @JvmOverloads constructor(
 
     fun refreshMetadata(book: Audiobook) = loadMetadata(book, true)
     fun back() { val open = reader.value; if (open?.together == true && open.fromListening) { reader.value = null; playerOpen.value = true; returnToListening() } else if (open?.together == true) setReadAlong(false) else if (open != null) reader.value = null else if (playerOpen.value) playerOpen.value = false else { detailJob?.cancel(); detailMetadataJob?.cancel(); sourceSearchJob?.cancel(); stopEbookSearch(); selection.value = SelectionState(); sourceSearch.value = SourceSearchState() } }
-    fun navigate(index: Int) { detailJob?.cancel(); detailMetadataJob?.cancel(); sourceSearchJob?.cancel(); sourceSearch.value = SourceSearchState(); stopEbookSearch(); destination.value = index; selection.value = SelectionState(); playerOpen.value = false; reader.value = null; sourceSettingsOpen.value = false }
+    fun navigate(index: Int) { notebookSearch.value = null; detailJob?.cancel(); detailMetadataJob?.cancel(); sourceSearchJob?.cancel(); sourceSearch.value = SourceSearchState(); stopEbookSearch(); destination.value = index; selection.value = SelectionState(); playerOpen.value = false; reader.value = null; sourceSettingsOpen.value = false }
     /** Settings, opened straight on Sources & add-ons. */
     fun openSourceSettings() { navigate(2); sourceSettingsOpen.value = true }
     fun save(book: Audiobook) = viewModelScope.launch { graph.library.save(book); messages.emit("Saved to your shelf") }
@@ -705,9 +736,27 @@ class NarrioViewModel @JvmOverloads constructor(
         reader.value = ReaderRequest(book, edition, place, together, fromListening)
     }
     fun closeReader() { reader.value = null }
-    /** A place the reader should go to once it opens, such as a reading bookmark chosen while listening. */
-    val readerTarget = MutableStateFlow<ContentCursor?>(null)
-    fun readAt(bookId: String, cursor: ContentCursor) { readerTarget.value = cursor; read(bookId) }
+    /** Bind a jump to this opening only. A removed edition must never send the next book to a stale target. */
+    fun readAt(bookId: String, cursor: ContentCursor, switchEdition: Boolean = false) = viewModelScope.launch {
+        try {
+            val book = graph.library.find(bookId)?.book()
+            val edition = graph.editionFiles.editions(bookId).firstOrNull { it.id == cursor.editionId && it.format in setOf("EPUB", "TXT") }
+            if (book == null || edition == null || graph.editionFiles.original(bookId, edition.id) == null) {
+                messages.emit("This ebook is missing. Add the same edition again to open this place.")
+                return@launch
+            }
+            if (!edition.active) {
+                if (!switchEdition) {
+                    messages.emit("This place belongs to a different edition. Open it from Notebook on My shelf.")
+                    return@launch
+                }
+                activateEdition(bookId, edition.id)
+            }
+            playerOpen.value = false
+            reader.value = ReaderRequest(book, edition.copy(active = true), target = cursor)
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { messages.emit("Couldn't open this saved place. Check the ebook on your shelf.") }
+    }
     fun setShelfFilter(filter: ShelfFilter) { shelfFilter.value = filter }
     /** The shelf's order, kept on this phone. */
     val shelfSort = MutableStateFlow(ShelfSort.from(graph.preferences.getString(ShelfSort.PREFERENCE, null)))
@@ -929,8 +978,8 @@ class NarrioViewModel @JvmOverloads constructor(
             if (resolved == null) { closeAfterStart(book); return@launch }
             // Loading replaces the row's book, so the recording being got ready is pinned down first.
             graph.library.find(book.id)?.let { rememberOlderShelf(it) }
-            val at = place?.invoke(resolved)
             try {
+                val at = place?.invoke(resolved)
                 if (at == null || at.approximate) awaitService().load(book, resolved, near = at?.cursor)
                 else awaitService().load(book, resolved, partId = at.cursor.partId, positionMs = at.cursor.positionMs)
             } catch (failed: Exception) { closeAfterStart(book); throw failed }
@@ -1156,30 +1205,41 @@ class NarrioViewModel @JvmOverloads constructor(
     fun deleteBookmark(id: Long) = viewModelScope.launch { graph.library.deleteBookmark(id) }
     /** Plays from a bookmark's listening place, stored or mapped from where it was read. */
     fun jumpBookmark(bookId: String, audio: AudioCursor) = viewModelScope.launch {
+        try { playBookmark(bookId, audio) }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { messages.emit("Couldn't play this bookmark. Open the book to check its recording.") }
+    }
+
+    private suspend fun playBookmark(bookId: String, audio: AudioCursor) {
         val state = playback.value
         val excluded = "This bookmark is in a file that isn't chosen for this recording. Include it again in Choose files to go there."
-        if (state.source?.id == audio.sourceId) {
+        if (state.book?.id == bookId && state.source?.id == audio.sourceId) {
             val index = state.source.parts.indexOfFirst { it.id == audio.partId }
-            if (index < 0) messages.emit(excluded) else graph.playback.service?.part(index, audio.positionMs)
+            if (index < 0) messages.emit(excluded) else {
+                awaitService().part(index, audio.positionMs)
+                playerOpen.value = true
+            }
         } else {
             val entry = graph.library.find(bookId)
             val history = graph.library.position(bookId, audio.sourceId)
             val source = history?.sourceJson?.let { NarrioJson.decodeFromString<AudioSource>(it) } ?: entry?.source()
-            if (entry == null || source?.id != audio.sourceId) { messages.emit("This bookmark belongs to a different audio source. Resume that source first."); return@launch }
+            if (entry == null || source?.id != audio.sourceId) { messages.emit("This bookmark belongs to a different audio source. Resume that source first."); return }
             // The bookmark's audio is the played recording's, or else an earlier one's: by name when it's remembered
             // (or its phone copy says), otherwise described as it is.
             val saved = entry.book()
-            val recording = graph.recordingFor(entry)?.takeIf { entry.source()?.id == source.id }
+            val recording = if (source.delivery == LocalAudio.DELIVERY) phoneRecording(saved, source)
+            else graph.recordingFor(entry)?.takeIf { entry.source()?.id == source.id }
                 ?: (graph.listeningRecordings.recordingOf(bookId, source.id) ?: downloads.value.firstOrNull { it.book.id == bookId && it.source.id == source.id }?.book)
                     ?.copy(id = bookId, title = saved.title, author = saved.author, coverUrl = saved.coverUrl, description = saved.description, sources = listOf(source))
                 ?: playedAudio(saved, source)
             // The layout as the listener chose its files now (reading the full release only for files it lacks).
             val playable = try { graph.releaseFiles.apply(recording, source) }
-                catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) { messages.emit(friendly(error)); return@launch }
-            if (playable.parts.none { it.id == audio.partId }) { messages.emit(excluded); return@launch }
-            awaitService().load(recording, playable, true, audio.partId, audio.positionMs)
-            if (recording.provider != "catalog") graph.listeningRecordings.played(recording, source.id)
-            playerOpen.value = true
+                catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) { messages.emit(friendly(error)); return }
+            if (playable.parts.none { it.id == audio.partId }) { messages.emit(excluded); return }
+            start(recording, playable, playable.delivery) { resolved ->
+                if (resolved.id != audio.sourceId || resolved.parts.none { it.id == audio.partId }) throw ProviderException(excluded)
+                StartAt(audio, approximate = false)
+            }.join()
         }
     }
 

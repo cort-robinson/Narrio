@@ -52,8 +52,13 @@ class ReaderMarks(private val graph: AppGraph, val book: ReaderBook, private val
         places.inReadingOrder(::position).map { place ->
             val inEdition = place.text?.editionId == book.editionId
             val snippet = place.text?.takeIf { inEdition }?.let { runCatching { book.snippet(it) }.getOrNull() }.orEmpty()
-            val listening = place.audio?.let { audio -> bookmarkTime(audio, sources.getOrPut(audio.sourceId) { source(audio.sourceId) }) }
-            ReaderBookmark(place, snippet.ifBlank { place.entry.label }, inEdition, listening)
+            val audio = place.audio
+            val source = audio?.let { sources.getOrPut(it.sourceId) { source(it.sourceId) } }
+            val partTitle = source?.parts?.firstOrNull { it.id == audio.partId }?.title
+            val label = place.entry.label
+            val caption = if (label.isBlank() || label == partTitle || snippet.startsWith(label.removeSuffix("…")))
+                snippet.ifBlank { label } else label
+            ReaderBookmark(place, caption, inEdition, audio?.let { bookmarkTime(it, source) })
         }
     }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 

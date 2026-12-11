@@ -21,7 +21,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
@@ -54,8 +53,9 @@ fun DiscoverScreen(vm: NarrioViewModel, modifier: Modifier = Modifier) {
     val focus = LocalFocusManager.current
     val browse = query.isBlank() && (category == "All" || category == vm.homeCategory)
     // A book already on the shelf wears the cover it has there (its recording's own), so it looks the same everywhere.
-    val shelfIds = remember(shelf) { shelf.map { it.bookId }.toSet() }
-    val shelfCovers = remember(shelf) { shelf.associate { it.bookId to runCatching { it.book().coverUrl }.getOrDefault("") }.filterValues(String::isNotBlank) }
+    val savedBooks = rememberShelfItems(shelf, emptyMap())
+    val shelfCovers = remember(savedBooks) { savedBooks.associate { it.entry.bookId to it.book.coverUrl } }
+    val localMatches = remember(savedBooks, query) { if (query.isBlank()) 0 else savedBooks.count { matchesShelfQuery(it.book, query) } }
     // Short windows, such as a folding phone's cover screen, tighten the gaps so more books show.
     val short = LocalConfiguration.current.screenHeightDp < SHORT_WINDOW_DP
     LazyColumn(modifier.fillMaxSize().testTag("discover-list"), contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = if (short) 12.dp else 20.dp, bottom = 28.dp),
@@ -90,11 +90,7 @@ fun DiscoverScreen(vm: NarrioViewModel, modifier: Modifier = Modifier) {
             }
             AnimatedVisibility(query.isBlank(), enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                 // The chips run to the screen's edges, so a cut-off chip reads as more to scroll.
-                LazyRow(Modifier.padding(top = 10.dp).layout { measurable, constraints ->
-                    val bleed = 24.dp.roundToPx()
-                    val row = measurable.measure(constraints.copy(minWidth = constraints.maxWidth + 2 * bleed, maxWidth = constraints.maxWidth + 2 * bleed))
-                    layout(constraints.maxWidth, row.height) { row.place(-bleed, 0) }
-                }, contentPadding = PaddingValues(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(Modifier.padding(top = 10.dp).bleed(24.dp), contentPadding = PaddingValues(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     // All, then Classics, whose free public recordings play without TorBox; the check shows where Discover opened.
                     items(AppleBooks.genres.keys.sortedBy { when (it) { "All" -> 0; "Classics" -> 1; else -> 2 } }) { FilterChip(category == it, { vm.search(cat = it) }, { Text(if (it == "All") "All genres" else it) },
                         leadingIcon = { AnimatedVisibility(category == it, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) { Icon(Icons.Rounded.Check, null, Modifier.size(FilterChipDefaults.IconSize)) } }) }
@@ -105,12 +101,21 @@ fun DiscoverScreen(vm: NarrioViewModel, modifier: Modifier = Modifier) {
         val allFree = catalog.books.isNotEmpty() && catalog.books.all { it.id in catalog.free }
         // Books come first; the hint follows the first few, where it's seen without pushing the list down.
         val nudge = query.isBlank() && torBoxNudge.visible(connected) && playing.book == null
+        if (localMatches > 0) item(key = "local-matches") {
+            TextButton({ focus.clearFocus(); vm.showShelf(ShelfView.ALL, query) }, Modifier.fillMaxWidth().testTag("local-matches")) {
+                Icon(Icons.Rounded.AutoStories, null, Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Text("$localMatches ${if (localMatches == 1) "match" else "matches"} on your shelf", Modifier.weight(1f))
+                Icon(Icons.Rounded.ChevronRight, null)
+            }
+        }
         catalog.notice?.let { item(key = "notice") { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
         catalog.error?.let { error -> item(key = "error") { RecoveryState("Couldn't load book metadata", error, { vm.search() }) } }
         if (browse) {
             // A book already in the mini-player stays off the row unless reading it is its own thread.
-            continueItems(shelf, formats, playing.book?.id).takeIf { it.isNotEmpty() }?.let { going -> item(key = "resume") {
-                ContinueRow(going, vm::continueBook, { vm.open(it.book()) }, Modifier.animateItem(fadeInSpec = androidx.compose.animation.core.tween(240, delayMillis = 160)))
+            continueItems(shelf, formats, playing.book?.id, limit = 6).takeIf { it.isNotEmpty() }?.let { going -> item(key = "resume") {
+                ContinueRow(going.take(5), vm::continueBook, { vm.open(it.book()) }, Modifier.animateItem(fadeInSpec = androidx.compose.animation.core.tween(240, delayMillis = 160)),
+                    seeAll = if (going.size > 5) ({ vm.showShelf(ShelfView.STARTED) }) else null)
             } }
         }
         val freeHere = catalog.books.count { it.id in catalog.free }
@@ -149,12 +154,12 @@ fun DiscoverScreen(vm: NarrioViewModel, modifier: Modifier = Modifier) {
             val listed = if (canFilterFree && freeOnly) catalog.books.filter { it.id in catalog.free } else catalog.books
             val nudgeAfter = if (nudge) minOf(NUDGE_AFTER, listed.size) else listed.size
             listed.forEachIndexed { index, book -> item(key = book.id) {
-                BookRow(shelfCovers[book.id]?.let { book.copy(coverUrl = it) } ?: book, { vm.rememberSearch(catalog.query); vm.open(book) }, Modifier.animateItem().staleWhile(catalog.loading),
+                BookRow(shelfCovers[book.id]?.takeIf(String::isNotBlank)?.let { book.copy(coverUrl = it) } ?: book, { vm.rememberSearch(catalog.query); vm.open(book) }, Modifier.animateItem().staleWhile(catalog.loading),
                     // The book in the mini-player says so in words where it appears in the list, as on the shelf.
                     extra = when {
                         playing.book?.id == book.id -> ({ Text(playingLine(playing), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary) })
                         book.id in catalog.free && !(allFree && query.isBlank()) -> ({ FreeMark() })
-                        book.id in shelfIds -> ({ Text("On your shelf", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) })
+                        book.id in shelfCovers -> ({ Text("On your shelf", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) })
                         else -> null
                     })
             }
@@ -163,7 +168,7 @@ fun DiscoverScreen(vm: NarrioViewModel, modifier: Modifier = Modifier) {
                 }
             }
         } else if (!catalog.loading && catalog.error == null) item(key = "empty") {
-            EmptyState("No books found", "Try another title or author, or clear the category.", Icons.Rounded.Search)
+            EmptyState(if (localMatches > 0) "No catalog matches" else "No books found", "Try another title or author, or clear the category.", Icons.Rounded.Search)
         }
     }
 }
@@ -235,6 +240,17 @@ fun BookRow(book: Audiobook, open: () -> Unit, modifier: Modifier = Modifier, re
 
 @Composable
 fun LibraryScreen(vm: NarrioViewModel, modifier: Modifier = Modifier) {
+    val notebook by vm.notebookSearch.collectAsStateWithLifecycle()
+    AnimatedContent(notebook != null, transitionSpec = { Motion.sharedAxisX(targetState) }, label = "shelf notebook") { open ->
+        val page = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+        if (open) NotebookScreen(vm, notebook ?: NotebookSearch(), page)
+        else ShelfScreen(vm, page)
+    }
+}
+
+@Composable
+private fun ShelfScreen(vm: NarrioViewModel, modifier: Modifier) {
+    val view by vm.shelfView.collectAsStateWithLifecycle()
     val shelf by vm.shelf.collectAsStateWithLifecycle()
     val formats by vm.shelfFormats.collectAsStateWithLifecycle()
     val filter by vm.shelfFilter.collectAsStateWithLifecycle()
@@ -254,13 +270,15 @@ fun LibraryScreen(vm: NarrioViewModel, modifier: Modifier = Modifier) {
     // A large shelf always shows its search; a smaller one opens it from the search button. A leftover query stays visible.
     val alwaysSearchable = shelf.size > SHELF_SEARCH_AT
     // A shelf of a couple of books needs no filters, search, or sort; they appear once there's something to organize.
-    val organizable = shelf.size >= SHELF_ORGANIZE_AT || filter != ShelfFilter.ALL || typed.isNotEmpty()
+    val organizable = view != ShelfView.ALL || shelf.size >= SHELF_ORGANIZE_AT || filter != ShelfFilter.ALL || typed.isNotEmpty()
     val searchable = alwaysSearchable || typed.isNotEmpty() || searchOpen
     val query = if (searchable) typed.trim() else ""
     // By recent activity, the book being listened to leads, so coming back finds it in the same place on every screen.
     val playingId = playing.book?.id
-    val visible = remember(items, filter, query, sort, playingId) {
-        sortShelf(items.filter { filter.matches(it.formats) && matchesShelfQuery(it.book, query) }, sort)
+    val byBook = remember(downloads) { downloads.groupBy { it.book.id } }
+    val downloaded = remember(downloads) { offlineBookIds(downloads) }
+    val visible = remember(items, filter, view, downloaded, query, sort, playingId) {
+        sortShelf(items.filter { view.includes(it, downloaded) && filter.matches(it.formats) && matchesShelfQuery(it.book, query) }, sort)
             .let { sorted -> if (sort == ShelfSort.RECENT) sorted.sortedByDescending { it.entry.bookId == playingId } else sorted }
     }
     val (finished, going) = remember(visible) { visible.partition { it.finished } }
@@ -271,11 +289,18 @@ fun LibraryScreen(vm: NarrioViewModel, modifier: Modifier = Modifier) {
         item(key = "heading") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("My shelf", Modifier.weight(1f), style = MaterialTheme.typography.displaySmall)
+                TextButton({ vm.notebookSearch.value = NotebookSearch() }, Modifier.testTag("open-notebook")) {
+                    Icon(Icons.Rounded.Bookmarks, null, Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Notebook")
+                }
             }
             if (organizable) ShelfFilters(filter, vm::setShelfFilter, Modifier.padding(top = 12.dp))
+            if (view != ShelfView.ALL) InputChip(true, { vm.shelfView.value = ShelfView.ALL }, { Text(view.label) },
+                trailingIcon = { Icon(Icons.Rounded.Close, "Clear shelf view", Modifier.size(18.dp)) })
             if (searchable) ShelfSearchField(typed, vm::setShelfQuery, Modifier.padding(top = 16.dp),
                 close = if (alwaysSearchable) null else ({ vm.setShelfQuery(""); searchOpen = false }), focus = searchOpen)
-            if (organizable) ShelfSortBar(visible.size, shelf.size, sort, vm::setShelfSort, Modifier.padding(top = 8.dp),
+            if (organizable) ShelfSortBar(visible.size, shelf.size, sort, vm::setShelfSort, view, { vm.shelfView.value = it }, Modifier.padding(top = 8.dp),
                 search = if (searchable) null else ({ searchOpen = true }))
         }
         if (importing.working || importing.error != null) item(key = "import") { EbookImportStatus(importing, addEbook, vm::dismissEbookImport, Modifier.animateItem()) }
@@ -286,6 +311,16 @@ fun LibraryScreen(vm: NarrioViewModel, modifier: Modifier = Modifier) {
             Button({ vm.navigate(0) }, Modifier.fillMaxWidth()) { Text("Discover books") }
             Spacer(Modifier.height(10.dp))
             OutlinedButton(addEbook, Modifier.fillMaxWidth(), enabled = !importing.working) { Text("Add an EPUB or text file") }
+        } else if (visible.isEmpty() && view != ShelfView.ALL) item(key = "empty-view") {
+            val message = when {
+                filter != ShelfFilter.ALL || query.isNotEmpty() -> "Try another format or clear your search."
+                view == ShelfView.OFFLINE -> "Download a recording or add audio files from your phone."
+                view == ShelfView.STARTED -> "Start reading or listening to see your unfinished books here."
+                view == ShelfView.FINISHED -> "Finish a book or mark one as finished from its menu."
+                else -> "Books you save for later appear here until you start reading or listening."
+            }
+            EmptyState("No matches in ${view.label}", message, Icons.Rounded.SearchOff)
+            TextButton({ vm.showShelf(ShelfView.ALL) }, Modifier.fillMaxWidth()) { Text("Show all books") }
         } else if (visible.isEmpty() && query.isNotEmpty()) item(key = "empty-search") {
             EmptyState("No books match", "Nothing on your shelf has “$query” in its title or author${if (filter == ShelfFilter.ALL) "" else " under ${filter.label}"}.", Icons.Rounded.SearchOff)
             Spacer(Modifier.height(12.dp))
@@ -304,8 +339,21 @@ fun LibraryScreen(vm: NarrioViewModel, modifier: Modifier = Modifier) {
                 val live = if (!here) null else playingLine(playing)
                 ShelfRow(entry, book, bookFormats, here, live, !connected && entry.bookId in needsTorBox, { vm.continueBook(entry) }, { vm.open(book) },
                     { vm.setFinished(entry.bookId, it) }, removeBook = { remove = book }, connect = vm::requestTorBoxConnect,
-                    livePlace = if (here) PlaceSummary(PositionOrigin.LISTENING, live.orEmpty(), playing.progress) else null)
-                downloads.filter { it.book.id == entry.bookId }.forEach { download -> Spacer(Modifier.height(14.dp)); OfflineStatus(vm, download) }
+                    offlineOnly = view == ShelfView.OFFLINE, livePlace = if (here) PlaceSummary(PositionOrigin.LISTENING, live.orEmpty(), playing.progress) else null)
+                if (view == ShelfView.OFFLINE) book.phoneSources().forEach { source ->
+                    val recording = remember(book, source) { vm.phoneRecording(book, source) }
+                    FilledTonalButton({ vm.start(recording, source, source.delivery) }, Modifier.padding(top = 12.dp)) {
+                        Icon(Icons.Rounded.PlayArrow, null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Play offline · ${recording.releaseTitle.ifBlank { source.label }}")
+                    }
+                }
+                byBook[entry.bookId].orEmpty().forEach { download ->
+                    if (view != ShelfView.OFFLINE || download.complete) {
+                        Spacer(Modifier.height(14.dp))
+                        OfflineStatus(vm, download)
+                    }
+                }
                 Spacer(Modifier.height(20.dp))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
@@ -326,13 +374,13 @@ fun LibraryScreen(vm: NarrioViewModel, modifier: Modifier = Modifier) {
         }
     }
     remove?.let { book -> AlertDialog(onDismissRequest = { remove = null }, title = { Text("Remove from your shelf?") },
-        text = { Text("This removes phone downloads, ebooks, saved progress, and bookmarks for ${book.title} on this device.") },
+        text = { Text("This removes phone downloads, ebooks, saved progress, highlights, notes, and bookmarks for ${book.title} on this device.") },
         confirmButton = { TextButton({ vm.remove(book); remove = null }) { Text("Remove") } }, dismissButton = { TextButton({ remove = null }) { Text("Keep book") } }) }
 }
 
 @Composable
 private fun ShelfRow(entry: ShelfEntry, book: Audiobook, formats: BookFormats, nowPlaying: Boolean, live: String?, needsTorBox: Boolean, resume: () -> Unit, details: () -> Unit, setFinished: (Boolean) -> Unit, removeBook: () -> Unit,
-                     connect: (() -> Unit)? = null, livePlace: PlaceSummary? = null) {
+                     connect: (() -> Unit)? = null, offlineOnly: Boolean = false, livePlace: PlaceSummary? = null) {
     val finished = entry.finishedAt > 0
     val mode = formats.leadingMode
     var menu by remember { mutableStateOf(false) }
@@ -347,6 +395,8 @@ private fun ShelfRow(entry: ShelfEntry, book: Audiobook, formats: BookFormats, n
         // Continue and the overflow sit together at the row's edge, so a shelf entry is one line of controls.
         Row(verticalAlignment = Alignment.CenterVertically) {
             when {
+                // A different recording may have played last. Only the named offline copies below play here.
+                offlineOnly -> Unit
                 mode == PositionOrigin.READING -> IconButton(resume) {
                     Icon(Icons.AutoMirrored.Rounded.MenuBook, "${if (formats.lastMode == PositionOrigin.READING) "Continue reading" else "Read"} ${book.title}", tint = MaterialTheme.colorScheme.primary)
                 }
