@@ -113,7 +113,7 @@ jobs:
       # task below takes the same lock and still builds both APKs if this warm-up fails.
       - name: Start building debug APKs
         run: |
-          nohup flock --close "$RUNNER_TEMP/assemble.lock" ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest \
+          nohup flock --close "$RUNNER_TEMP/assemble.lock" ./gradlew --info :app:assembleDebug :app:assembleDebugAndroidTest \
             </dev/null >"$RUNNER_TEMP/assemble.log" 2>&1 &
       - name: Enable emulator acceleration
         run: |
@@ -173,6 +173,12 @@ jobs:
       - name: Verify every smoke-test class ran
         if: ${{ !cancelled() }}
         run: node scripts/ci/android-smoke-tests.mjs verify app/build/outputs/androidTest-results/connected "$SMOKE_SHARD"
+      - name: Show initial APK build diagnostics
+        if: failure()
+        run: |
+          if [[ -f "$RUNNER_TEMP/assemble.log" ]]; then
+            tail -n 120 "$RUNNER_TEMP/assemble.log"
+          fi
       - name: Upload native test reports
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
