@@ -10,11 +10,11 @@ app.narrio.PersistentPlayerTest 12
 app.narrio.SourceExperienceTest 17
 app.narrio.SourceSearchExperienceTest 36
 app.narrio.BookSourceDiscoveryAndroidTest 6
-app.narrio.AddonSettingsExperienceTest 14
+app.narrio.AddonSettingsExperienceTest 20
 app.narrio.AppUpdatesExperienceTest 33
 app.narrio.FollowAlongMigrationTest 2
 app.narrio.ReadAlongExperienceTest 51
-app.narrio.ReaderAnnotationsExperienceTest 45
+app.narrio.ReaderAnnotationsExperienceTest 72
 app.narrio.ReadingStorageMigrationTest 6
 app.narrio.ReadingSyncSmokeTest 24
 app.narrio.LibraryFormatsExperienceTest 86
