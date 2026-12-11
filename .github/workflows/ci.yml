@@ -36,6 +36,8 @@ jobs:
 
   build:
     name: Build, unit tests, and lint
+    env:
+      NARRIO_CI_MAVEN_MIRROR: 'true'
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -92,6 +94,7 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     env:
+      NARRIO_CI_MAVEN_MIRROR: 'true'
       SMOKE_SHARD: ${{ strategy.job-index }}/${{ strategy.job-total }}
     timeout-minutes: 30
     steps:
@@ -108,7 +111,8 @@ jobs:
           packages: 'platform-tools platforms;android-37.0 build-tools;36.0.0'
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
         with:
-          cache-read-only: ${{ github.event_name == 'pull_request' || matrix.shard != 1 }}
+          # A PR cache is isolated to its merge ref. Let one same-repo shard warm subsequent runs.
+          cache-read-only: ${{ matrix.shard != 1 || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) }}
       # Run the APK build while the SDK image downloads and the emulator boots. The connected
       # task below takes the same lock and still builds both APKs if this warm-up fails.
       - name: Start building debug APKs
@@ -143,7 +147,7 @@ jobs:
           disable-animations: false
           script: echo 'Clean emulator snapshot generated.'
       # Save before installing Narrio or its test APK, so cached devices contain no test state.
-      # PR runs only restore shared caches; trusted branch pushes seed them.
+      # Only trusted branch pushes seed the emulator snapshot.
       - name: Cache clean emulator snapshot
         if: matrix.shard == 1 && steps.avd-cache.outputs.cache-hit != 'true' && github.event_name == 'push'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
