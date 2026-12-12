@@ -1,5 +1,6 @@
 package app.narrio
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -8,6 +9,7 @@ import app.narrio.data.contentCursor
 import app.narrio.domain.*
 import app.narrio.reader.*
 import app.narrio.ui.ReaderMarks
+import app.narrio.ui.ReaderState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -41,6 +43,53 @@ class ReaderAnnotationsExperienceTest {
             runCatching { compose.waitUntil(2_500) { compose.onAllNodesWithContentDescription("Search this book").fetchSemanticsNodes().isNotEmpty() } }
         }
         compose.onNodeWithContentDescription("Search this book").assertIsDisplayed()
+    }
+
+    @Test fun notebookFindsEditsAndReopensASavedPassage() {
+        val book = seeds.book("notebook-garden", ReaderFixtures.sampleEpub(), "EPUB", "The Secret Garden").also { opened += it }
+        val library = seeds.graph.library
+        val edition = runBlocking { library.bookText(book.id)!!.documentId }
+        val start = ContentCursor(edition, "OEBPS/text/chapter3.xhtml", 0)
+        val range = CursorRange(start, start.copy(offset = 21))
+        val mark = Highlight("notebook-moor", book.id, range, HighlightColor.BLUE, "Look for the robin", "III · Across the Moor", 10, 10)
+        runBlocking {
+            library.putAnnotation(mark.entry())
+            library.bookmark(BookmarkEntry(bookId = book.id, sourceId = "audio", partId = "p1", positionMs = 56_000, label = "First visit", createdAt = 9))
+        }
+        compose.runOnIdle { seeds.vm.navigate(1) }
+        compose.onNodeWithTag("open-notebook").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("notebook-search").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("notebook-search").performTextInput("moor garden")
+        compose.onNodeWithTag("notebook-search").performImeAction()
+        compose.onNodeWithText("First visit").assertDoesNotExist()
+        compose.onNodeWithText(mark.note).performClick()
+        compose.onNodeWithText("Edit note").performScrollTo().performClick()
+        compose.onNodeWithTag("notebook-edit").performTextReplacement("The journey begins")
+        compose.onNodeWithText("Save").performClick()
+        val updatedRow = hasText("The journey begins") and hasAnyAncestor(hasTestTag("notebook"))
+        // The keyboard can still move the row after Save. Activate its click action by identity.
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithTag("notebook-edit").fetchSemanticsNodes().isEmpty() &&
+                compose.onNode(updatedRow).isDisplayed()
+        }
+        compose.onNode(updatedRow).assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
+        val read = hasText("Read from here") and isEnabled()
+        compose.waitUntil(10_000) { compose.onAllNodes(read).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(read).performScrollTo().performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("reader").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(30_000) {
+            val ready = seeds.reader(book).state.value as? ReaderState.Ready
+            ready?.session?.controller?.visible?.value?.contains(start) == true
+        }
+        val stored = runBlocking { library.annotations(book.id, edition).first().single() }
+        assertEquals("The journey begins", stored.note)
+        assertEquals(mark.color.key, stored.color)
+        assertEquals(start, stored.start())
+        compose.runOnIdle { seeds.vm.closeReader() }
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("notebook-search").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("notebook-search").assertTextContains("moor garden")
+        compose.onNodeWithContentDescription("Back to my shelf").performClick()
+        compose.onNodeWithTag("shelf").assertExists()
     }
 
     @Test fun searchGroupsMatchesByChapterJumpsAndStepsThroughThem() {

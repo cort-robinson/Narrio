@@ -89,6 +89,13 @@ interface LibraryDao {
     @Query("DELETE FROM bookmarks WHERE bookId = :id") suspend fun deleteBookmarks(id: String)
     @Query("DELETE FROM positions WHERE bookId = :id") suspend fun deletePositions(id: String)
     @Query("SELECT * FROM bookmarks WHERE bookId = :id ORDER BY createdAt DESC") fun bookmarks(id: String): Flow<List<BookmarkEntry>>
+    @Query("SELECT * FROM bookmarks") fun allBookmarks(): Flow<List<BookmarkEntry>>
+    @Query("SELECT * FROM annotations") fun allAnnotations(): Flow<List<AnnotationEntry>>
+    // Edit only the words. A concurrent change or removal must never be overwritten or resurrected.
+    @Query("UPDATE bookmarks SET label = :label WHERE id = :id AND bookId = :book AND label = :previous")
+    suspend fun renameBookmark(id: Long, book: String, previous: String, label: String): Int
+    @Query("UPDATE annotations SET note = :note, updatedAtMs = :time WHERE id = :id AND bookId = :book AND note = :previous")
+    suspend fun editNote(id: String, book: String, previous: String, note: String, time: Long): Int
     @Insert suspend fun bookmark(entry: BookmarkEntry)
     @Query("DELETE FROM bookmarks WHERE id = :id") suspend fun deleteBookmark(id: Long)
     @Query("SELECT * FROM book_text WHERE bookId = :id") fun observeBookText(id: String): Flow<BookTextEntry?>

@@ -34,10 +34,13 @@ import app.narrio.domain.PositionOrigin
  * compact cards, the next one peeking in so the row reads as more than one.
  */
 @Composable
-fun ContinueRow(items: List<ContinueItem>, resume: (ShelfEntry) -> Unit, details: (ShelfEntry) -> Unit, modifier: Modifier = Modifier, edge: Dp = 24.dp) {
+fun ContinueRow(items: List<ContinueItem>, resume: (ShelfEntry) -> Unit, details: (ShelfEntry) -> Unit, modifier: Modifier = Modifier, edge: Dp = 24.dp, seeAll: (() -> Unit)? = null) {
     if (items.isEmpty()) return
     Column(modifier.testTag("continue")) {
-        Text(continueHeading(items), Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(continueHeading(items), Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+            if (seeAll != null) TextButton(seeAll) { Text("See all") }
+        }
         Spacer(Modifier.height(14.dp))
         if (items.size == 1) items.single().let { ContinueCard(it, false, { resume(it.entry) }, { details(it.entry) }, Modifier.fillMaxWidth()) }
         else BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -52,7 +55,7 @@ fun ContinueRow(items: List<ContinueItem>, resume: (ShelfEntry) -> Unit, details
 }
 
 /** Widens a child by [edge] on each side, so it can draw into the parent's padding. */
-private fun Modifier.bleed(edge: Dp) = layout { measurable, constraints ->
+internal fun Modifier.bleed(edge: Dp) = layout { measurable, constraints ->
     val extra = edge.roundToPx()
     val placeable = measurable.measure(if (constraints.hasBoundedWidth) constraints.copy(minWidth = constraints.maxWidth + extra * 2, maxWidth = constraints.maxWidth + extra * 2) else constraints)
     layout(if (constraints.hasBoundedWidth) constraints.maxWidth else placeable.width, placeable.height) { placeable.place(-extra, 0) }

@@ -259,13 +259,12 @@ fun BoxWithConstraintsScope.ReaderMarksLayer(ui: ReaderMarksUi, session: ReaderS
             }
         }
     }
-    // A reading bookmark chosen while listening opens the reader there.
-    val target by appVm.readerTarget.collectAsStateWithLifecycle()
-    LaunchedEffect(target, ready) {
-        val cursor = target ?: return@LaunchedEffect
-        if (!ready) return@LaunchedEffect
-        appVm.readerTarget.value = null
-        if (cursor.editionId == session.book.editionId) controller.jumpTo(cursor)
+    val request by appVm.reader.collectAsStateWithLifecycle()
+    LaunchedEffect(request, ready) {
+        val opening = request ?: return@LaunchedEffect
+        val cursor = opening.target ?: return@LaunchedEffect
+        if (!ready || opening.book.id != session.book.bookId || opening.edition.id != session.book.editionId) return@LaunchedEffect
+        if (appVm.reader.compareAndSet(opening, opening.copy(target = null))) controller.jumpTo(cursor)
     }
     BackHandler(ui.tray != null) { ui.tray = null }
     BackHandler(pill) { ui.endSearch() }

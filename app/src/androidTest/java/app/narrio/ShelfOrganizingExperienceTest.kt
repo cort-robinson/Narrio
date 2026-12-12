@@ -74,6 +74,24 @@ class ShelfOrganizingExperienceTest {
         compose.runOnIdle { vm.setShelfSort(ShelfSort.RECENT); vm.clearRecentSearches() }
     }
 
+    @Test fun discoverFindsLocalBooksAndShelfViewsCombineWithSearch() {
+        seed()
+        compose.runOnIdle { vm.query.value = "lantern"; vm.navigate(0) }
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("local-matches").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("local-matches").performClick()
+        compose.onNodeWithTag("shelf-search").assertTextContains("lantern")
+        compose.onNodeWithContentDescription("Filter by progress or offline audio").performClick()
+        compose.onNodeWithText("Not started").performClick()
+        compose.waitUntil(10_000) { shown("No matches in Not started") }
+        compose.onNodeWithText("Show all books").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Filter by progress or offline audio").performClick()
+        compose.onNodeWithText("In progress").performClick()
+        compose.onNodeWithTag("shelf").performScrollToNode(hasText(read.title))
+        compose.onNodeWithTag("shelf").performScrollToIndex(0)
+        compose.onNodeWithText("In progress").performClick()
+        compose.onNodeWithTag("shelf").performScrollToNode(hasText(filler.first().title))
+    }
+
     @Test fun continueOffersEveryBookInProgressAndDropsFinishedOnes() {
         seed()
         theme(ThemeMode.NIGHT)

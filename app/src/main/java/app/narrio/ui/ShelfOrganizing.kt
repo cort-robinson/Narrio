@@ -1,5 +1,7 @@
 package app.narrio.ui
 
+import app.narrio.data.LocalAudio
+import app.narrio.data.OfflineBook
 import app.narrio.data.NarrioJson
 import app.narrio.data.ShelfEntry
 import app.narrio.domain.*
@@ -45,13 +47,35 @@ fun sortShelf(items: List<ShelfItem>, sort: ShelfSort): List<ShelfItem> {
 internal fun titleKey(title: String): String = folded(title).replace(Regex("^(the|a|an)\\s+"), "")
 
 /** Lower case without accents or surrounding space, so "Brontë" is found by "bronte". */
-private fun folded(text: String): String =
+internal fun folded(text: String): String =
     Normalizer.normalize(text, Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "").lowercase().trim()
 
 /** Every word of [query] appears in the title or author, ignoring case and accents. A blank query matches all. */
 fun matchesShelfQuery(book: Audiobook, query: String): Boolean {
+    if (query.isBlank()) return true
     val haystack = folded("${book.title} ${book.author}")
     return folded(query).split(Regex("\\s+")).filter { it.isNotEmpty() }.all { it in haystack }
+}
+
+internal fun Audiobook.phoneSources() = sources.filter { it.delivery == LocalAudio.DELIVERY && it.parts.isNotEmpty() }
+
+internal fun offlineBookIds(downloads: List<OfflineBook>) =
+    downloads.filter { it.complete && it.totalFiles > 0 }.mapTo(mutableSetOf()) { it.book.id }
+
+/** Independent of format, so an unfinished ebook or a downloaded audio/ebook pair is easy to find. */
+enum class ShelfView(val label: String) {
+    ALL("All books"), STARTED("In progress"), SAVED("Not started"), FINISHED("Finished"), OFFLINE("Offline audio");
+
+    fun includes(item: ShelfItem, downloaded: Set<String>): Boolean {
+        val started = item.formats.position != null || item.entry.playedAt > 0
+        return when (this) {
+            ALL -> true
+            STARTED -> !item.finished && started
+            SAVED -> !item.finished && !started
+            FINISHED -> item.finished
+            OFFLINE -> item.entry.bookId in downloaded || item.book.phoneSources().isNotEmpty()
+        }
+    }
 }
 
 /** A book on Discover's Continue row: its shelf entry and the place to resume. */

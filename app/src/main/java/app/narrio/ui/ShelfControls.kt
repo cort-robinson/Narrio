@@ -9,6 +9,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -69,21 +70,26 @@ fun ShelfSearchField(query: String, change: (String) -> Unit, modifier: Modifier
  * opens the search field on a shelf small enough not to show it already.
  */
 @Composable
-fun ShelfSortBar(shown: Int, total: Int, sort: ShelfSort, choose: (ShelfSort) -> Unit, modifier: Modifier = Modifier, search: (() -> Unit)? = null) {
+fun ShelfSortBar(shown: Int, total: Int, sort: ShelfSort, choose: (ShelfSort) -> Unit, view: ShelfView, selectView: (ShelfView) -> Unit, modifier: Modifier = Modifier, search: (() -> Unit)? = null) {
     var open by remember { mutableStateOf(false) }
-    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(if (shown == total) "$total ${books(total)}" else "$shown of $total ${books(total)}", Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
-            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (search != null) IconButton(search, Modifier.testTag("shelf-search-open")) { Icon(Icons.Rounded.Search, "Search your shelf", tint = MaterialTheme.colorScheme.primary) }
-        if (total > 1) Box {
-            TextButton({ open = true }, Modifier.semantics { contentDescription = "Sort shelf by ${sort.label}" }.testTag("shelf-sort")) {
-                Icon(Icons.AutoMirrored.Rounded.Sort, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(sort.label)
-            }
-            DropdownMenu(open, { open = false }) {
-                ShelfSort.entries.forEach { option ->
-                    DropdownMenuItem(text = { Text(option.label) }, onClick = { open = false; choose(option) },
-                        modifier = Modifier.semantics { selected = option == sort },
-                        trailingIcon = { if (option == sort) Icon(Icons.Rounded.Check, null) })
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val compact = maxWidth < (if (search == null) 290.dp else 335.dp) * androidx.compose.ui.platform.LocalDensity.current.fontScale
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (shown == total) "$total ${books(total)}" else "$shown of $total ${books(total)}", Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (search != null) IconButton(search, Modifier.testTag("shelf-search-open")) { Icon(Icons.Rounded.Search, "Search your shelf", tint = MaterialTheme.colorScheme.primary) }
+            ShelfViewMenu(view, selectView)
+            if (total > 1) Box {
+                TextButton({ open = true }, Modifier.semantics { contentDescription = "Sort shelf by ${sort.label}" }.testTag("shelf-sort")) {
+                    Icon(Icons.AutoMirrored.Rounded.Sort, null, Modifier.size(20.dp))
+                    if (!compact) { Spacer(Modifier.width(8.dp)); Text(sort.label) }
+                }
+                DropdownMenu(open, { open = false }) {
+                    ShelfSort.entries.forEach { option ->
+                        DropdownMenuItem(text = { Text(option.label) }, onClick = { open = false; choose(option) },
+                            modifier = Modifier.semantics { selected = option == sort },
+                            trailingIcon = { if (option == sort) Icon(Icons.Rounded.Check, null) })
+                    }
                 }
             }
         }
@@ -114,5 +120,22 @@ fun FinishedMark(modifier: Modifier = Modifier) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Rounded.TaskAlt, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.secondary)
         Text("Finished", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+internal fun ShelfViewMenu(view: ShelfView, select: (ShelfView) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton({ open = true }, Modifier.semantics { stateDescription = view.label }) {
+            Icon(Icons.Rounded.FilterList, "Filter by progress or offline audio", tint = MaterialTheme.colorScheme.primary)
+        }
+        DropdownMenu(open, { open = false }) {
+            ShelfView.entries.forEach { option ->
+                DropdownMenuItem(text = { Text(option.label) }, onClick = { open = false; select(option) },
+                    modifier = Modifier.semantics { selected = view == option },
+                    trailingIcon = { if (view == option) Icon(Icons.Rounded.Check, null) })
+            }
+        }
     }
 }

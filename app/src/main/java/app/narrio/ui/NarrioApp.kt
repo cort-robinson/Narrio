@@ -97,7 +97,11 @@ fun NarrioApp(activity: ComponentActivity, vm: NarrioViewModel = viewModel()) {
     var recentReader by remember { mutableStateOf<ReaderRequest?>(null) }
     reader?.let { recentReader = it }
     val backEnabled = selected.book != null || playerOpen || reader != null || destination != 0
-    val goBack: () -> Unit = { if (playerOpen || selected.book != null || reader != null) vm.back() else vm.navigate(0) }
+    val goBack: () -> Unit = { when {
+        playerOpen || selected.book != null || reader != null -> vm.back()
+        destination == 1 && vm.notebookSearch.value != null -> vm.notebookSearch.value = null
+        else -> vm.navigate(0)
+    } }
 
     // The book being read, or heard in the open Listening room, colours the whole window, system bars included.
     val bookThemes by vm.bookThemes.collectAsStateWithLifecycle()

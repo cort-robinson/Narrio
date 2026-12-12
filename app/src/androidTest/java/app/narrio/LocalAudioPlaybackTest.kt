@@ -1,12 +1,15 @@
 package app.narrio
 
 import android.net.Uri
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.narrio.data.*
 import app.narrio.domain.*
 import app.narrio.ui.NarrioViewModel
+import app.narrio.ui.ShelfView
 import kotlinx.coroutines.*
 import org.junit.Assert.*
 import org.junit.Rule
@@ -42,6 +45,44 @@ class LocalAudioPlaybackTest {
     }
 
     private fun <T> main(block: suspend () -> T): T = runBlocking { withContext(Dispatchers.Main) { block() } }
+
+    @Test fun notebookPlaysTheSavedBookEvenWhenAnotherBookUsesTheSameFile() {
+        val file = File(compose.activity.filesDir, "notebook.wav").also { wave(it, 30) }
+        val other = book.copy(id = "catalog:other-fixture", title = "Another Book")
+        try {
+            val files = runBlocking { graph.localAudio.fromDocuments(listOf(Uri.fromFile(file))) }.files
+            val recording = LocalAudio.recording(book, files).forBook(book)
+            val source = recording.sources.single()
+            compose.waitUntil(15_000) { graph.playback.service?.initialized == true }
+            main {
+                service.load(recording, source, false, source.parts.single().id, 9_000)
+                service.bookmark("Quiet moment")
+                service.load(recording.forBook(other), source, false, source.parts.single().id, 1_000)
+                vm.showShelf(ShelfView.OFFLINE)
+            }
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("Play offline · notebook.wav").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("open-notebook").performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("Quiet moment").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Quiet moment").performClick()
+            compose.onNodeWithText("Rename bookmark").performScrollTo().performClick()
+            compose.onNodeWithTag("notebook-edit").performTextReplacement("Quiet morning")
+            compose.onNodeWithText("Save").performClick()
+            val updatedRow = hasText("Quiet morning") and hasAnyAncestor(hasTestTag("notebook"))
+            // The keyboard can still move the row after Save. Activate its click action by identity.
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithTag("notebook-edit").fetchSemanticsNodes().isEmpty() &&
+                    compose.onNode(updatedRow).isDisplayed()
+            }
+            compose.onNode(updatedRow).assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
+            compose.onNodeWithText("Play from ", substring = true).performScrollTo().performClick()
+            compose.waitUntil(15_000) { state.book?.id == book.id && state.playing && state.positionMs in 9_000..16_000 && vm.playerOpen.value }
+            assertEquals(source.id, state.source?.id)
+        } finally {
+            main { graph.playback.service?.forget(); graph.library.remove(book.id); graph.library.remove(other.id) }
+            graph.listeningRecordings.remove(book.id)
+            file.delete()
+        }
+    }
 
     @Test fun phoneFilesImportPlayRecoverAndRespectTheirChosenFiles() {
         val folder = File(compose.activity.filesDir, "qa-local-audio").apply { deleteRecursively() }

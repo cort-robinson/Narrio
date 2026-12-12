@@ -13,6 +13,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -34,7 +38,7 @@ private fun CoverPlaceholderMark(size: androidx.compose.ui.unit.Dp = 44.dp) =
     Icon(Icons.AutoMirrored.Rounded.MenuBook, null, Modifier.size(size), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .35f))
 
 @Composable
-fun BookCover(book: Audiobook, modifier: Modifier = Modifier, large: Boolean = false, blank: Boolean = false) {
+fun BookCover(book: Audiobook, modifier: Modifier = Modifier, large: Boolean = false, blank: Boolean = false, cacheOnly: Boolean = false) {
     // A cover still being decided is a plain book shape, never drawn art that could pass for the real cover.
     if (blank) {
         // The page below already says what it's finding, so the shape holds only a quiet book mark.
@@ -43,13 +47,14 @@ fun BookCover(book: Audiobook, modifier: Modifier = Modifier, large: Boolean = f
         return
     }
     val key = book.title.lowercase()
+    val binding = remember(key, book.author) { ("$key|${book.author}".hashCode() and Int.MAX_VALUE) }
     val palette = when {
         "pride" in key -> Pair(Color(0xFF694851), Color(0xFFEAD7B4))
         "sherlock" in key -> Pair(Color(0xFFD0BB8F), Color(0xFF223632))
         "gatsby" in key -> Pair(Color(0xFF164246), Color(0xFFEEC984))
         "dracula" in key -> Pair(Color(0xFF58282C), Color(0xFFF2D9B6))
         "alice" in key -> Pair(Color(0xFF5B7891), Color(0xFFF4E4BE))
-        else -> Pair(Color(0xFF435C4A), Color(0xFFF0E4CC))
+        else -> bindings[binding % bindings.size]
     }
     val curated = listOf("secret garden", "pride", "sherlock", "gatsby", "dracula", "alice").any { it in key }
     BoxWithConstraints(modifier.clip(RoundedCornerShape(8.dp))) {
@@ -65,9 +70,9 @@ fun BookCover(book: Audiobook, modifier: Modifier = Modifier, large: Boolean = f
         val reveal by animateFloatAsState(if (coverLoaded) 1f else 0f, tween(Motion.MEDIUM, easing = Motion.EmphasizedDecelerate), label = "cover")
         // A cover that changes in place (a recording's own art replacing the catalog's) keeps the last art showing
         // until the new one arrives, rather than flashing the drawn fallback in between.
-        var lastLoaded by remember { mutableStateOf<String?>(null) }
+        var lastLoaded by remember(book.id) { mutableStateOf<String?>(null) }
         // A replacement that fails stops the bridge, so the old art never stands in for the new book indefinitely.
-        val previous = lastLoaded?.takeIf { !failed && it != book.coverUrl && it in loadedCovers }
+        val previous = lastLoaded?.takeIf { !cacheOnly && !failed && it != book.coverUrl && it in loadedCovers }
         val fallback = reveal < 1f && previous == null && drawn
         // A large cover still on its way holds a quiet book mark, so the shape never reads as a broken image.
         // Any art bridging the change draws over it, so the mark shows only while nothing else does.
@@ -76,6 +81,8 @@ fun BookCover(book: Audiobook, modifier: Modifier = Modifier, large: Boolean = f
         if (fallback && "secret garden" in key) {
             Image(painterResource(R.drawable.secret_garden), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
             Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color(0xBD091A13), Color.Transparent, Color(0xD90B1C15)))))
+        } else if (fallback && !curated) {
+            BookBinding(book.title, binding, palette.second, tiny, Modifier.matchParentSize())
         } else if (fallback) {
             Canvas(Modifier.matchParentSize()) {
                 val w = size.width; val h = size.height
@@ -112,11 +119,11 @@ fun BookCover(book: Audiobook, modifier: Modifier = Modifier, large: Boolean = f
                 }
             }
         }
-        if (fallback && maxWidth >= 60.dp) Column(Modifier.fillMaxSize().padding(if (large) 22.dp else if (tiny) 6.dp else 12.dp), verticalArrangement = Arrangement.SpaceBetween) {
+        if (fallback && !tiny) Column(Modifier.fillMaxSize().padding(if (large) 22.dp else 12.dp), verticalArrangement = Arrangement.SpaceBetween) {
             Text(book.title.replace(Regex(" \\(.*?\\)$"), ""),
                 color = if ("secret garden" in key || !curated) Color(0xFFF4E4C9) else palette.second,
-                style = if (large) MaterialTheme.typography.headlineLarge else if (tiny) MaterialTheme.typography.bodySmall else MaterialTheme.typography.titleLarge,
-                maxLines = if (large) 5 else if (tiny) 3 else 4, overflow = TextOverflow.Ellipsis)
+                style = if (large) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.titleLarge,
+                maxLines = if (large) 5 else 4, overflow = TextOverflow.Ellipsis)
             Text(book.author.removePrefix("Sir "), color = if ("secret garden" in key || !curated) Color(0xFFF4E4C9) else palette.second,
                 style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
@@ -129,8 +136,9 @@ fun BookCover(book: Audiobook, modifier: Modifier = Modifier, large: Boolean = f
             // Thumbnails decode small; large covers show the cached thumbnail while their sharper decode
             // arrives, so a cover the listener just saw in a row never draws a blank frame.
             val context = LocalContext.current
-            val request = remember(book.coverUrl, large) {
+            val request = remember(book.coverUrl, large, cacheOnly) {
                 ImageRequest.Builder(context).data(book.coverUrl).size(if (large) 720 else 240).memoryCacheKey(coverKey(book.coverUrl, large))
+                    .apply { if (cacheOnly) networkCachePolicy(coil.request.CachePolicy.DISABLED) }
                     // Each size stands in for the other, so the mini-player never shows an empty tile for art already on screen.
                     .placeholderMemoryCacheKey(coverKey(book.coverUrl, !large)).build()
             }
@@ -139,6 +147,45 @@ fun BookCover(book: Audiobook, modifier: Modifier = Modifier, large: Boolean = f
             // Covers are square, like audiobook art; other shapes (a portrait ebook cover) sit on the plain surface behind them.
             // Rows and the mini-player already read the title beside the art; only standalone covers describe it.
             Image(painter, if (large) "Cover of ${book.title}" else null, Modifier.matchParentSize().graphicsLayer { alpha = reveal }, contentScale = ContentScale.Fit)
+        }
+    }
+}
+
+// Cloth and foil belong to the artwork. The same book keeps its binding in every theme and at every size.
+private val bindings = listOf(
+    Color(0xFF254B43) to Color(0xFFF1D7A1), Color(0xFF553751) to Color(0xFFFFD3C1),
+    Color(0xFF283F64) to Color(0xFFCADDF4), Color(0xFF803F30) to Color(0xFFFFDCAB),
+    Color(0xFF4B4A2A) to Color(0xFFF7E3A5), Color(0xFF68364A) to Color(0xFFFFD5D5),
+    Color(0xFF235060) to Color(0xFFBEE8DA),
+)
+
+@Composable
+private fun BookBinding(title: String, seed: Int, foil: Color, tiny: Boolean, modifier: Modifier) {
+    BoxWithConstraints(modifier.clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
+        Canvas(Modifier.matchParentSize()) {
+            val w = size.width
+            val h = size.height
+            val stroke = (size.minDimension * .012f).coerceAtLeast(1f)
+            drawRect(Color.Black.copy(alpha = .15f), size = Size(w * .1f, h))
+            drawLine(foil.copy(alpha = .5f), Offset(w*.1f, 0f), Offset(w*.1f, h), stroke)
+            if (tiny) {
+                val center = Offset(w * .55f, h * .5f)
+                val radius = size.minDimension * .31f
+                drawCircle(foil.copy(alpha = .85f), radius, center, style = Stroke(stroke))
+                val petals = 6 + seed % 5
+                for (i in 0 until petals) {
+                    val angle = i * Math.PI * 2 / petals
+                    val axis = Offset(kotlin.math.cos(angle).toFloat(), kotlin.math.sin(angle).toFloat())
+                    drawLine(foil, center + axis * (radius * 1.12f), center + axis * (radius * 1.25f), stroke)
+                }
+            }
+        }
+        // A decorative initial scales with the art. The accessible, scalable title lives beside the cover.
+        if (tiny) {
+            val initial = remember(title) { titleKey(title).firstOrNull { it.isLetterOrDigit() }?.uppercase().orEmpty() }
+            val size = with(LocalDensity.current) { (minOf(maxWidth, maxHeight) * .44f).toSp() }
+            Text(initial, Modifier.offset(x = maxWidth * .05f), color = foil,
+                style = MaterialTheme.typography.headlineLarge.copy(fontSize = size, lineHeight = size * 1.1f, letterSpacing = 0.sp))
         }
     }
 }
