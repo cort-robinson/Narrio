@@ -67,8 +67,11 @@ class LocalAudioPlaybackTest {
             compose.onNodeWithTag("notebook-edit").performTextReplacement("Quiet morning")
             compose.onNodeWithText("Save").performClick()
             val updatedRow = hasText("Quiet morning") and hasAnyAncestor(hasTestTag("notebook"))
-            compose.waitUntil(10_000) { compose.onAllNodesWithTag("notebook-edit").fetchSemanticsNodes().isEmpty() &&
-                compose.onAllNodes(updatedRow).fetchSemanticsNodes().isNotEmpty() }
+            // Android can still be dismissing the dialog and sheet after Compose removes the editor.
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithTag("notebook-edit").fetchSemanticsNodes().isEmpty() &&
+                    compose.runOnUiThread { compose.activity.hasWindowFocus() } && compose.onNode(updatedRow).isDisplayed()
+            }
             compose.onNode(updatedRow).performClick()
             compose.onNodeWithText("Play from ", substring = true).performScrollTo().performClick()
             compose.waitUntil(15_000) { state.book?.id == book.id && state.playing && state.positionMs in 9_000..16_000 && vm.playerOpen.value }

@@ -66,8 +66,11 @@ class ReaderAnnotationsExperienceTest {
         compose.onNodeWithTag("notebook-edit").performTextReplacement("The journey begins")
         compose.onNodeWithText("Save").performClick()
         val updatedRow = hasText("The journey begins") and hasAnyAncestor(hasTestTag("notebook"))
-        compose.waitUntil(10_000) { compose.onAllNodesWithTag("notebook-edit").fetchSemanticsNodes().isEmpty() &&
-            compose.onAllNodes(updatedRow).fetchSemanticsNodes().isNotEmpty() }
+        // Android can still be dismissing the dialog and sheet after Compose removes the editor.
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithTag("notebook-edit").fetchSemanticsNodes().isEmpty() &&
+                compose.runOnUiThread { compose.activity.hasWindowFocus() } && compose.onNode(updatedRow).isDisplayed()
+        }
         compose.onNode(updatedRow).performClick()
         val read = hasText("Read from here") and isEnabled()
         compose.waitUntil(10_000) { compose.onAllNodes(read).fetchSemanticsNodes().isNotEmpty() }
