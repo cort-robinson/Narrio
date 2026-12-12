@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -148,7 +149,10 @@ class AppearanceExperienceTest {
 
     @Test fun customThemeValidatesSavesBothModesAndKeepsTheSavedCopyOnCancel() {
         target("edit-custom-theme").performClick()
-        target("custom-theme-name").performTextReplacement("Aurora")
+        // Set the draft name without focusing the field. The keyboard can otherwise resize the
+        // editor as the preset menu closes and move the hex input out of view after scrolling.
+        target("custom-theme-name").assertIsEnabled().assert(hasRequestFocusAction())
+            .performSemanticsAction(SemanticsActions.SetText) { assertTrue(it(AnnotatedString("Aurora"))) }
         compose.onNodeWithText("Start from a preset").performScrollTo().performClick()
         compose.onNodeWithText("Forest").performClick()
         target("colour-hex").performTextReplacement("broken")
