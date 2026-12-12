@@ -36,6 +36,8 @@ jobs:
 
   build:
     name: Build, unit tests, and lint
+    env:
+      NARRIO_CI_MAVEN_MIRROR: 'true'
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -87,8 +89,14 @@ jobs:
     needs: changes
     if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-24.04
-    # Each test runs in its own process, which takes about 25 minutes for the suite before setup and boot.
-    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    env:
+      NARRIO_CI_MAVEN_MIRROR: 'true'
+      SMOKE_SHARD: ${{ strategy.job-index }}/${{ strategy.job-total }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -103,7 +111,14 @@ jobs:
           packages: 'platform-tools platforms;android-37.0 build-tools;36.0.0'
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
         with:
-          cache-read-only: ${{ github.event_name == 'pull_request' }}
+          # A PR cache is isolated to its merge ref. Let one same-repo shard warm subsequent runs.
+          cache-read-only: ${{ matrix.shard != 1 || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) }}
+      # Run the APK build while the SDK image downloads and the emulator boots. The connected
+      # task below takes the same lock and still builds both APKs if this warm-up fails.
+      - name: Start building debug APKs
+        run: |
+          nohup flock --close "$RUNNER_TEMP/assemble.lock" ./gradlew --info :app:assembleDebug :app:assembleDebugAndroidTest \
+            </dev/null >"$RUNNER_TEMP/assemble.log" 2>&1 &
       - name: Enable emulator acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -113,16 +128,19 @@ jobs:
         id: avd-cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: ~/.android/avd/
-          key: narrio-avd-v1-${{ runner.os }}-${{ runner.arch }}-api35-google_apis-x86_64-pixel_6-${{ hashFiles('.github/workflows/ci.yml') }}
+          path: |
+            ~/.android/avd/
+            /usr/local/lib/android/sdk/system-images/android-35/google_apis/x86_64/
+          key: narrio-avd-v2-${{ runner.os }}-${{ runner.arch }}-api35-google_apis-x86_64-pixel_6-${{ hashFiles('.github/workflows/ci.yml') }}
       - name: Generate clean emulator snapshot on cache miss
-        if: steps.avd-cache.outputs.cache-hit != 'true' && github.event_name == 'push'
+        if: matrix.shard == 1 && steps.avd-cache.outputs.cache-hit != 'true' && github.event_name == 'push'
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35
           target: google_apis
           arch: x86_64
           profile: pixel_6
+          cores: 4
           # The reader's WebView renderer is killed when memory runs short, which takes the app down with it.
           ram-size: 4096M
           force-avd-creation: false
@@ -130,12 +148,14 @@ jobs:
           disable-animations: false
           script: echo 'Clean emulator snapshot generated.'
       # Save before installing Narrio or its test APK, so cached devices contain no test state.
-      # PR runs only restore shared caches; trusted branch pushes seed them.
+      # Only trusted branch pushes seed the emulator snapshot.
       - name: Cache clean emulator snapshot
-        if: steps.avd-cache.outputs.cache-hit != 'true' && github.event_name == 'push'
+        if: matrix.shard == 1 && steps.avd-cache.outputs.cache-hit != 'true' && github.event_name == 'push'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: ~/.android/avd/
+          path: |
+            ~/.android/avd/
+            /usr/local/lib/android/sdk/system-images/android-35/google_apis/x86_64/
           key: ${{ steps.avd-cache.outputs.cache-primary-key }}
       - name: Run Android smoke tests
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
@@ -144,6 +164,7 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_6
+          cores: 4
           # The reader's WebView renderer is killed when memory runs short, which takes the app down with it.
           ram-size: 4096M
           force-avd-creation: false
@@ -152,17 +173,23 @@ jobs:
           # AGP 9's test engine splits instrumentation arguments on commas, so a comma-separated
           # class list silently runs only its first class. The runner reads the list from a device file instead.
           script: |
-            node scripts/ci/android-smoke-tests.mjs list > "$RUNNER_TEMP/android-smoke-tests.txt"
+            node scripts/ci/android-smoke-tests.mjs list "$SMOKE_SHARD" > "$RUNNER_TEMP/android-smoke-tests.txt"
             adb push "$RUNNER_TEMP/android-smoke-tests.txt" /data/local/tmp/narrio-smoke-tests.txt
-            ./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.testFile=/data/local/tmp/narrio-smoke-tests.txt
+            flock --close "$RUNNER_TEMP/assemble.lock" ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.testFile=/data/local/tmp/narrio-smoke-tests.txt
       - name: Verify every smoke-test class ran
         if: ${{ !cancelled() }}
-        run: node scripts/ci/android-smoke-tests.mjs verify app/build/outputs/androidTest-results/connected
+        run: node scripts/ci/android-smoke-tests.mjs verify app/build/outputs/androidTest-results/connected "$SMOKE_SHARD"
+      - name: Show initial APK build diagnostics
+        if: failure()
+        run: |
+          if [[ -f "$RUNNER_TEMP/assemble.log" ]]; then
+            tail -n 120 "$RUNNER_TEMP/assemble.log"
+          fi
       - name: Upload native test reports
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: android-smoke-reports
+          name: android-smoke-reports-${{ matrix.shard }}
           path: |
             app/build/reports/androidTests/
             app/build/outputs/androidTest-results/

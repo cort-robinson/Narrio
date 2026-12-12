@@ -86,10 +86,16 @@ fun ReaderScreen(appVm: NarrioViewModel, bookId: String, onClose: () -> Unit, to
     val vm: ReaderViewModel = viewModel(key = "reader:$bookId", factory = ReaderViewModel.factory(bookId))
     val state by vm.state.collectAsStateWithLifecycle()
     val startJump by vm.startJump.collectAsStateWithLifecycle()
+    // Remember the explicit destination even after the navigator consumes it.
+    val openedAtMark = remember(vm) { appVm.reader.value?.takeIf { it.book.id == bookId }?.target != null }
     LaunchedEffect(startJump, state, together) {
         // Read along folds the opening jump into its own single Undo.
         if (together) return@LaunchedEffect
         val jump = startJump ?: return@LaunchedEffect
+        if (openedAtMark) {
+            vm.clearStartJump()
+            return@LaunchedEffect
+        }
         val session = (state as? ReaderState.Ready)?.session ?: return@LaunchedEffect
         val destination = jump.destination ?: return@LaunchedEffect
         val navigationVersion = session.navigationVersion

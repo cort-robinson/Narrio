@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -147,18 +148,23 @@ class AppearanceExperienceTest {
     }
 
     @Test fun customThemeValidatesSavesBothModesAndKeepsTheSavedCopyOnCancel() {
+        // While moving between controls, opening the keyboard can resize the editor after
+        // a scroll and pull the focused field back into view over the next target.
+        fun setWithoutFocus(tag: String, value: String) {
+            target(tag).assertIsEnabled().assert(hasRequestFocusAction())
+                .performSemanticsAction(SemanticsActions.SetText) { assertTrue(it(AnnotatedString(value))) }
+        }
+
         target("edit-custom-theme").performClick()
-        target("custom-theme-name").performTextReplacement("Aurora")
+        setWithoutFocus("custom-theme-name", "Aurora")
         compose.onNodeWithText("Start from a preset").performScrollTo().performClick()
         compose.onNodeWithText("Forest").performClick()
-        target("colour-hex").performTextReplacement("broken")
+        setWithoutFocus("colour-hex", "broken")
         compose.onNodeWithTag("save-custom-theme").assertIsNotEnabled()
-        // Its click action, not a touch at its position: the keyboard opening can still be moving the page.
         compose.onNodeWithContentDescription("Choose #8ACED8").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         compose.onNodeWithTag("colour-hex").assertTextContains("#8ACED8")
         compose.onNodeWithContentDescription("Accent Hue").performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(220f) }
-        target("colour-hex")
-        compose.onNodeWithTag("colour-hex").performTextReplacement("#AABBCC")
+        setWithoutFocus("colour-hex", "#AABBCC")
         compose.onNodeWithTag("save-custom-theme").assertIsEnabled()
         target("custom-day").performClick()
         target("colour-role-BACKGROUND").performClick()

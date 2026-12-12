@@ -42,7 +42,7 @@ private data class ListeningBookmark(val place: BookmarkPlace, val chapter: Int?
 fun ListeningBookmarksSheet(vm: NarrioViewModel, state: ListeningState, book: Audiobook, close: () -> Unit) {
     val haptics = LocalHapticFeedback.current
     val entries by remember(book.id) { vm.graph.library.bookmarks(book.id) }.collectAsStateWithLifecycle(emptyList())
-    val readable by remember(book.id) { vm.canRead(book.id) }.collectAsStateWithLifecycle(false)
+    val readableEdition by remember(book.id) { vm.readableEditionId(book.id) }.collectAsStateWithLifecycle(null)
     val parts = state.source?.parts.orEmpty()
     val rows by produceState(emptyList<ListeningBookmark>(), entries, parts) {
         value = withContext(Dispatchers.IO) {
@@ -71,7 +71,7 @@ fun ListeningBookmarksSheet(vm: NarrioViewModel, state: ListeningState, book: Au
                 val reading = text?.let { readingPlace(it, row.chapter) }
                 val open: (() -> Unit)? = when {
                     audio != null -> { { leave { vm.jumpBookmark(book.id, audio) } } }
-                    text != null && readable -> { { leave { vm.readAt(book.id, text) } } }
+                    text != null && text.editionId == readableEdition -> { { leave { vm.readAt(book.id, text) } } }
                     else -> null
                 }
                 Row(Modifier.fillMaxWidth().animateItem().testTag("listening-bookmark-row"), verticalAlignment = Alignment.CenterVertically) {
@@ -86,7 +86,13 @@ fun ListeningBookmarksSheet(vm: NarrioViewModel, state: ListeningState, book: Au
                         if (reading != null) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
                             Icon(Icons.AutoMirrored.Rounded.MenuBook, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.secondary)
                             Spacer(Modifier.width(4.dp))
-                            EstimatedPlace(reading.label + if (audio == null && readable) " · Opens in the reader" else "", place.textConfidence)
+                            val hint = when {
+                                audio != null -> ""
+                                open != null -> " · Opens in the reader"
+                                readableEdition == null -> " · Check edition in Notebook"
+                                else -> " · In another edition"
+                            }
+                            EstimatedPlace(reading.label + hint, place.textConfidence)
                         }
                     }
                     val name = audio?.let { (if (place.audioConfidence == MappingConfidence.ESTIMATED) "about " else "") + formatTime(it.positionMs) } ?: reading?.label?.let(::spokenPlace).orEmpty()

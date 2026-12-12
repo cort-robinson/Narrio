@@ -522,7 +522,7 @@ fun FormatMarks(formats: BookFormats, modifier: Modifier = Modifier, needsTorBox
     }
     // In a listening app an audiobook goes without saying; the marks matter once an ebook is involved.
     if (!formats.ebook) return
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+    FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         if (formats.audio) FormatMark(Icons.Rounded.Headphones, "Audiobook")
         if (formats.ebook) FormatMark(Icons.AutoMirrored.Rounded.MenuBook, "Ebook")
     }
@@ -557,7 +557,7 @@ fun ShelfProgress(place: PlaceSummary, modifier: Modifier = Modifier, live: Stri
 
 @Composable
 fun ShelfFilters(selected: ShelfFilter, choose: (ShelfFilter) -> Unit, modifier: Modifier = Modifier) {
-    LazyRow(modifier.testTag("shelf-filters"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    LazyRow(modifier.bleed(24.dp).testTag("shelf-filters"), contentPadding = PaddingValues(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(ShelfFilter.entries) { filter ->
             FilterChip(selected == filter, { choose(filter) }, { Text(filter.label) },
                 leadingIcon = { AnimatedVisibility(selected == filter, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) { Icon(Icons.Rounded.Check, null, Modifier.size(FilterChipDefaults.IconSize)) } })
