@@ -1,6 +1,7 @@
 package app.narrio
 
 import android.net.Uri
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
@@ -67,12 +68,12 @@ class LocalAudioPlaybackTest {
             compose.onNodeWithTag("notebook-edit").performTextReplacement("Quiet morning")
             compose.onNodeWithText("Save").performClick()
             val updatedRow = hasText("Quiet morning") and hasAnyAncestor(hasTestTag("notebook"))
-            // Android can still be dismissing the dialog and sheet after Compose removes the editor.
+            // The keyboard can still move the row after Save. Activate its click action by identity.
             compose.waitUntil(10_000) {
                 compose.onAllNodesWithTag("notebook-edit").fetchSemanticsNodes().isEmpty() &&
-                    compose.runOnUiThread { compose.activity.hasWindowFocus() } && compose.onNode(updatedRow).isDisplayed()
+                    compose.onNode(updatedRow).isDisplayed()
             }
-            compose.onNode(updatedRow).performClick()
+            compose.onNode(updatedRow).assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
             compose.onNodeWithText("Play from ", substring = true).performScrollTo().performClick()
             compose.waitUntil(15_000) { state.book?.id == book.id && state.playing && state.positionMs in 9_000..16_000 && vm.playerOpen.value }
             assertEquals(source.id, state.source?.id)

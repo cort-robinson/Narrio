@@ -1,5 +1,6 @@
 package app.narrio
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -66,12 +67,12 @@ class ReaderAnnotationsExperienceTest {
         compose.onNodeWithTag("notebook-edit").performTextReplacement("The journey begins")
         compose.onNodeWithText("Save").performClick()
         val updatedRow = hasText("The journey begins") and hasAnyAncestor(hasTestTag("notebook"))
-        // Android can still be dismissing the dialog and sheet after Compose removes the editor.
+        // The keyboard can still move the row after Save. Activate its click action by identity.
         compose.waitUntil(10_000) {
             compose.onAllNodesWithTag("notebook-edit").fetchSemanticsNodes().isEmpty() &&
-                compose.runOnUiThread { compose.activity.hasWindowFocus() } && compose.onNode(updatedRow).isDisplayed()
+                compose.onNode(updatedRow).isDisplayed()
         }
-        compose.onNode(updatedRow).performClick()
+        compose.onNode(updatedRow).assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
         val read = hasText("Read from here") and isEnabled()
         compose.waitUntil(10_000) { compose.onAllNodes(read).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(read).performScrollTo().performClick()
