@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { generateNotes } from '@semantic-release/release-notes-generator';
+import { notesOptions } from './options.mjs';
 import { git, increment, planRelease, versionCode } from './plan.mjs';
 import { certificateDigest, verifyManifest } from './android.mjs';
 import { findRelease, recoveryAction } from './publish.mjs';
@@ -66,6 +68,21 @@ for (const [message, expectedVersion, section] of [
     } finally { rmSync(directory, { recursive: true, force: true }); }
   });
 }
+
+test('release notes link numeric GitHub references and leave Android test selectors alone', async () => {
+  const notes = await generateNotes(notesOptions, {
+    cwd: process.cwd(),
+    options: { repositoryUrl: 'https://github.com/cort-robinson/Narrio.git' },
+    lastRelease: { version: '1.1.0', gitTag: 'v1.1.0' },
+    nextRelease: { version: '1.2.0', gitTag: 'v1.2.0' },
+    commits: [{
+      hash: 'a'.repeat(40),
+      message: 'feat: support Class#method selectors (#104)\n\nRan app.narrio.ReaderTest#openNote, app.narrio.AudioTest#play\n\nFixes #42',
+    }],
+  });
+  assert.ok(notes.includes('Class#method'), notes);
+  assert.deepEqual(notes.match(/\/issues\/[\w-]+/g), ['/issues/104', '/issues/42']);
+});
 
 test('release recovery never substitutes a newer source for an unpublished tag', () => {
   const state = { version: '1.2.0', baseline: '1.1.0', tagCommit: 'original', head: 'original', published: false };
