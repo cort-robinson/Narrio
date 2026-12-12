@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import androidx.media3.exoplayer.scheduler.Requirements
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -378,6 +379,7 @@ class BookDiscoveryExperienceTest {
         compose.onNodeWithTag("recording-summary").assertTextEquals("Read by Ray Porter · Free")
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     @Test fun aDownloadedRecordingPlaysOffline() {
         val fixture = lookupFixture(AtomicInteger())
         val wave = File(compose.activity.filesDir, "offline-details-fixture.wav")
@@ -392,9 +394,11 @@ class BookDiscoveryExperienceTest {
         val source = AudioSource("offline-details-layout", "Native fixture audio", "WAV",
             listOf(AudioPart("offline-details-part", wave.name, "Chapter 1", durationMs = 5_000, archiveUrl = android.net.Uri.fromFile(wave).toString())))
         val mine = Audiobook("offline-details", book.title, book.author, "Fixture Reader", detailsLoaded = true, sources = listOf(source)).forBook(parent)
-        val wifiOnly = fixture.wifiOnly.value
+        val manager = fixture.graph.offline.manager
+        val originalRequirements = compose.runOnIdle { manager.requirements }
         try {
-            compose.runOnIdle { fixture.setWifiOnly(false) }
+            // This WAV is local. Even mobile-data mode waits for Android to validate internet access.
+            compose.runOnIdle { manager.requirements = Requirements(0) }
             runBlocking { fixture.graph.library.save(mine) }
             compose.runOnIdle { fixture.open(mine) }
             compose.onNodeWithTag("listen-action").assertTextContains("Listen")
@@ -414,8 +418,9 @@ class BookDiscoveryExperienceTest {
             compose.waitUntil(5_000) { fixture.graph.listeningRecordings[parent.id] != null }
             assertTrue(sameRecording(fixture.graph.listeningRecordings[parent.id]!!, mine))
         } finally {
+            compose.runOnUiThread { manager.requirements = originalRequirements }
             runBlocking { withContext(Dispatchers.Main) { fixture.graph.playback.service?.forget() } }
-            compose.runOnIdle { fixture.graph.offline.remove(source); fixture.setWifiOnly(wifiOnly) }
+            compose.runOnIdle { fixture.graph.offline.remove(source) }
             wave.delete()
         }
     }
