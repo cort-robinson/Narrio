@@ -102,6 +102,11 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+          # Keep version tags and Android sources without copying design assets to each emulator.
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.impeccable/
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
